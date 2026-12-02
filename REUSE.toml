@@ -1,0 +1,30 @@
+version = 1
+
+# Default for everything not matched below: Rust source, test runners, build/CI
+# configuration, CHANGELOG.md, and repository README files.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 many-question"
+SPDX-License-Identifier = "MIT"
+
+# The Python analysis runtime is embedded verbatim into `analyze/main.py` of
+# every testbench (`tbn`) draft written by `toa-virtuoso maestro`. It is under
+# CC0-1.0 so exported testbench objects carry no extra licence or notice
+# obligation beyond the licence expression the user chooses for the design.
+[[annotations]]
+path = "tb/analyze_runtime.py"
+SPDX-FileCopyrightText = "2026 many-question"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Synthetic test fixtures (netlists, Maestro XML, YAML configs, export reports).
+[[annotations]]
+path = "tests/fixtures/**"
+SPDX-FileCopyrightText = "2026 many-question"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Bundled RNL symbol and style packages in tests/fixtures/small/ come from
+# rich-netlist/rnl-packages (CC0-1.0).
+[[annotations]]
+path = ["tests/fixtures/small/eda-symbol.rnl", "tests/fixtures/small/eda-style.rnl"]
+SPDX-FileCopyrightText = "rich-netlist/rnl-packages contributors"
+SPDX-License-Identifier = "CC0-1.0"

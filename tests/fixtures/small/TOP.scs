@@ -1,0 +1,39 @@
+// RNL cell DEMO/TOP
+// @RNL(type="header") {
+//   @VERSION("0.4");
+//   @USE-PACKAGE(name="rnl-std-all", version="0.4");
+//   @USE-PACKAGE(name="rnl-std-fill") {};
+//   @USE-PACKAGE(name="eda-symbol", version="0.2", path="eda-symbol.rnl");
+//   @USE-PACKAGE(name="eda-style", version="0.2", path="eda-style.rnl")
+// }
+subckt TOP IN OUT VDD VSS D_1 D_0
+    I0 (IN mid VDD VSS) AMP gain=4
+    I1 (mid OUT VDD VSS) BUF
+    I2 (OUT fb VDD VSS) INVX1
+// @RNL(author="rnl-virtuoso") {
+//   %block_symbol = @DEFINE-SYMBOL(box=[-3, -3, 3, 3]) {
+//     (-3, -3) @RECTANGLE(width=6, height=6);
+//     (-3, 1) @PIN(terminal="IN");
+//     (3, 1) @PIN(terminal="OUT");
+//     (0, 3) @PIN(terminal="VDD");
+//     (0, -3) @PIN(terminal="VSS");
+//     (3, -1) @PIN(terminal=["D_1", "D_0"]);
+//     (3.5, -1) @TEXT("D<1:0>", size=1, halign="start", valign="middle");
+//     ? @TEXT("${name}", key="name") => @PLACE(0, 4)
+//   };
+//   # @SET-SYMBOL %block_symbol;
+//   %sym_stdlib_INVX1 = @DEFINE-SYMBOL(box=[-1, -1, 1, 1]) {
+//     @LINE {(-1, 1) (1, 0) (-1, -1) (-1, 1)};
+//     (-1, 0) @PIN(terminal=1);
+//     (1, 0) @PIN(terminal=2);
+//     (0, 1) @PIN(terminal=3);
+//     (0, -1) @PIN(terminal=4);
+//     ? @TEXT("${name}", key="name") => @PLACE(0, 2)
+//   };
+//   #"I2" @SET-SYMBOL %sym_stdlib_INVX1;
+//   #"I0" @PLACE(0, 0) => @ORIENT("R0");
+//   #"I1" @PLACE(10, 0) => @ORIENT("R0");
+//   #"I2" @PLACE(20, 0) => @ORIENT("R0");
+//   %wire_0 = &"mid" @WIRE(mode="straight") {#"I0":2 #"I1":1}
+// }
+ends TOP

@@ -1,0 +1,7 @@
+toa: 1
+type: ckt
+title: INV from DEMO
+license: MIT
+dependencies:
+  toa:
+  - ifc_draft-inv

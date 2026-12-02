@@ -1,0 +1,8 @@
+simulator lang=spectre
+// @RNL(type="header") {
+//   @VERSION("0.4")
+// }
+include "blk.scs"
+include "inv.scs"
+X1 (in out vdd 0) blk
+V0 (vdd 0) vsource dc=1.8

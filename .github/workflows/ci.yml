@@ -1,0 +1,70 @@
+# Builds and tests `toa-virtuoso` on Linux, Windows, and macOS: formatting, lints, unit and
+# integration tests (including end-to-end `toa seal` checks against the pinned `toa` release tag),
+# and the Python analysis runtime tests (`tb/test_tb.py`).
+name: CI
+
+on:
+  push:
+    branches: [main, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in sync with the `toa-core` and `toa-types` tag in Cargo.toml.
+  TOA_TAG: "v0.2.1"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: Pinned toa tag agrees with Cargo.toml
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          grep -q "toa-core = { git = \"https://github.com/true-openaccess/toa\", tag = \"$TOA_TAG\" }" Cargo.toml
+          grep -q "toa-types = { git = \"https://github.com/true-openaccess/toa\", tag = \"$TOA_TAG\" }" Cargo.toml
+      - name: Formatting
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Build pinned toa for seal tests
+        run: |
+          rm -rf "$RUNNER_TEMP/toa"
+          git clone --depth 1 --branch "$TOA_TAG" https://github.com/true-openaccess/toa.git "$RUNNER_TEMP/toa"
+          cargo build --manifest-path "$RUNNER_TEMP/toa/Cargo.toml" --locked -p toa-cli
+          toa_exe="$RUNNER_TEMP/toa/target/debug/toa"
+          [ -f "$toa_exe.exe" ] && toa_exe="$toa_exe.exe"
+          test -f "$toa_exe" || { echo "::error::missing built executable $toa_exe"; exit 1; }
+          if command -v cygpath >/dev/null 2>&1; then
+            toa_exe="$(cygpath -m "$toa_exe")"
+          fi
+          echo "TOA=$toa_exe" >> "$GITHUB_ENV"
+          echo "TOA_TEST_REQUIRE_TOA=1" >> "$GITHUB_ENV"
+      - name: Tests
+        run: cargo test --locked
+      - name: Analysis runtime tests
+        run: |
+          py=python3
+          [[ "$RUNNER_OS" == "Windows" ]] && py=python
+          "$py" tb/test_tb.py
+      # tests/fixtures/ is stored byte for byte (`* -text`); a checkout that converted line ends
+      # to CRLF would break netlist conversion tests, so verify LF explicitly.
+      - name: Fixtures are checked out byte for byte (LF)
+        run: |
+          py=python3
+          [[ "$RUNNER_OS" == "Windows" ]] && py=python
+          "$py" -c 'import pathlib, sys; bad=[str(p) for p in pathlib.Path("tests/fixtures").rglob("*") if p.is_file() and b"\r" in p.read_bytes()]; sys.exit(f"CR found in fixtures: {bad}") if bad else None'

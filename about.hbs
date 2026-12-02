@@ -1,0 +1,24 @@
+Third-party software in toa-virtuoso
+
+The executable `toa-virtuoso` is under the MIT licence (LICENSE). Its embedded Python analysis
+runtime (`tb/analyze_runtime.py`) is under CC0-1.0 (LICENSES/CC0-1.0.txt). The executable is
+built from the Rust packages listed below, each under the licence given with it: its own
+(toa-virtuoso, under MIT) and those of others (including toa-core and toa-types, under MIT).
+This file was written by cargo-about from Cargo.lock (about.toml).
+
+Licences used:
+{{#each overview}}
+  {{{name}}} ({{{id}}}): {{count}} package(s)
+{{/each}}
+{{#each licenses}}
+
+================================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} <{{{crate.repository}}}>{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

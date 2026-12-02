@@ -1,0 +1,29 @@
+// Point Netlist Generated on: Nov 24 16:31:26 2026
+// Design library name: DEMO
+simulator lang=spectre
+global 0
+parameters CL=5e-15 UNUSED=1 VDD=0.9
+include "/pdk/models/demo.scs" section=tt
+
+// Library name: DEMO
+// Cell name: INV
+subckt INV IN OUT VDD \
+        VSS
+    MP (OUT IN VDD VDD) pmos_demo l=30n w=1u
+    MN (OUT IN VSS VSS) nmos_demo l=30n w=500n
+ends INV
+// End of subcircuit definition.
+
+// Cell name: tb_inv
+V0 (IN 0) vsource type=pulse val0=0 val1=VDD period=1n delay=100p \
+        rise=10p fall=10p
+V1 (VDD 0) vsource dc=VDD type=dc
+C0 (OUT 0) capacitor c=CL
+I0 (IN OUT VDD 0) INV
+simulatorOptions options psfversion="1.4.0" reltol=1e-3 temp=27 tnom=27 \
+    sensfile="../psf/sens.output" checklimitdest=psf
+tran tran stop=1n errpreset=conservative
++    annotate=status
+save OUT
+saveOptions options save=selected
+save I0.Y

@@ -1,0 +1,43 @@
+// RNL cell DEMO/AMP
+// @RNL(type="header") {
+//   @VERSION("0.4");
+//   @USE-PACKAGE(name="rnl-std-all", version="0.4");
+//   @USE-PACKAGE(name="rnl-std-fill") {};
+//   @USE-PACKAGE(name="eda-symbol", version="0.2", path="eda-symbol.rnl");
+//   @USE-PACKAGE(name="eda-style", version="0.2", path="eda-style.rnl")
+// }
+subckt AMP IN OUT VDD VSS
+    parameters gain=2
+    M0 (OUT IN VSS VSS) nmos_demo l=30n w=1u
+    M1 (OUT IN VDD VDD) pmos_demo l=30n \
+        w=2u
+// @RNL(author="rnl-virtuoso") {
+//   %block_symbol = @DEFINE-SYMBOL(box=[-2, -2, 2, 2]) {
+//     @LINE {(-2, 2) (2, 0) (-2, -2) (-2, 2)};
+//     (-2, 0) @PIN(terminal="IN");
+//     (2, 0) @PIN(terminal="OUT");
+//     (0, 2) @PIN(terminal="VDD");
+//     (0, -2) @PIN(terminal="VSS");
+//     ? @TEXT("${name}", key="name") => @PLACE(0, 3)
+//   };
+//   # @SET-SYMBOL %block_symbol;
+//   %sym_pdk_nmos_demo = @DEFINE-SYMBOL(box=[-1, -2, 1, 2]) {
+//     @LINE {(0, 2) (0, -2)};
+//     (0, 2) @PIN(terminal=1);
+//     (-1, 0) @PIN(terminal=2);
+//     (0, -2) @PIN(terminal=3);
+//     (1, 0) @PIN(terminal=4)
+//   };
+//   %sym_pdk_pmos_demo = @DEFINE-SYMBOL(box=[-1, -2, 1, 2]) {
+//     @LINE {(0, 2) (0, -2)};
+//     (0, -2) @PIN(terminal=1);
+//     (-1, 0) @PIN(terminal=2);
+//     (0, 2) @PIN(terminal=3);
+//     (1, 0) @PIN(terminal=4)
+//   };
+//   #"M0" @SET-SYMBOL %sym_pdk_nmos_demo;
+//   #"M1" @SET-SYMBOL %sym_pdk_pmos_demo;
+//   #"M0" @PLACE(0, -4) => @ORIENT("R0");
+//   #"M1" @PLACE(0, 4) => @ORIENT("R0")
+// }
+ends AMP

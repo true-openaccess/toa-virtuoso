@@ -1,0 +1,6 @@
+module: inv
+pins:
+- {name: A}
+- {name: "Y"}
+- {name: VDD}
+- {name: VSS}

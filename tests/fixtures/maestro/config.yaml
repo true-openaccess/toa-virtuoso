@@ -1,0 +1,12 @@
+title: Delay of an inverter
+simulator: {version: '21.1.0', flags: ['+escchars']}
+metrics:
+  delay:
+    unit: s
+    tolerance: {abs: 1.0e-12}
+  swing:
+    unit: V
+    better: none
+    tolerance: {rel: 0.01}
+parameters:
+  CL: {unit: F, description: Load}

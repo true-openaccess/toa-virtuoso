@@ -1,0 +1,30 @@
+[package]
+name = "toa-virtuoso"
+description = "Export Cadence Virtuoso schematics and Maestro views into TOA 0.2 drafts."
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/true-openaccess/toa-virtuoso"
+publish = false
+
+[[bin]]
+name = "toa-virtuoso"
+path = "src/main.rs"
+
+[dependencies]
+# Core TOA 0.2 rules: names, YAML subset manifests, SPDX licence expressions, hashing.
+toa-core = { git = "https://github.com/true-openaccess/toa", tag = "v0.2.1" }
+# Readable names of TOA 0.2 (chapter 6.2), matching `toa seal`.
+toa-types = { git = "https://github.com/true-openaccess/toa", tag = "v0.2.1" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# A workspace of its own.
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

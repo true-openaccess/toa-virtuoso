@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<statedb ICVersion="IC6.1.8-64b.500.26" version="5">active
+	<Test Name="DEMO:tb_inv:1">
+		<component Name="analyses" Type="skillTable">asiEnvSaveTable
+			<analyses Name="analysis">
+				<analysis Name="tran">
+					<partition Name="fields">
+						<field Name="enable" Type="list">(t)</field>
+						<field Name="stop" Type="string">"1n"</field>
+					</partition>
+				</analysis>
+				<analysis Name="ac">
+					<partition Name="fields">
+						<field Name="enable" Type="list">(nil)</field>
+					</partition>
+				</analysis>
+			</analyses>
+		</component>
+		<component Name="modelSetup" Type="skillTable">modelSetup
+			<field Name="modelFiles" Type="list">(("/pdk/models/demo.scs" "tt") ("# /pdk/models/demo.scs" "ss"))</field>
+		</component>
+		<component Name="outputs" Type="skillTable">outputs
+			<partition Name="outputsCommon">
+				<field Name="outputList" Type="skillList">
+					<field Name="outputList_0" Type="defstruct">sevOutputStruct
+						<field Name="name" Type="list">nil</field>
+						<field Name="expression" Type="list">nil</field>
+						<field Name="signal" Type="string">"/OUT"</field>
+						<field Name="save" Type="symbol">t</field>
+						<field Name="uniqueName" Type="string">"/OUT"</field>
+					</field>
+					<field Name="outputList_1" Type="defstruct">sevOutputStruct
+						<field Name="name" Type="string">"delay"</field>
+						<field Name="expression" Type="list">(cross(VT("/OUT") 0.45 1 "falling") - 1e-10)</field>
+						<field Name="signal" Type="list">nil</field>
+						<field Name="save" Type="list">nil</field>
+						<field Name="uniqueName" Type="string">"delay"</field>
+					</field>
+					<field Name="outputList_2" Type="defstruct">sevOutputStruct
+						<field Name="name" Type="string">"swing"</field>
+						<field Name="expression" Type="list">peakToPeak(VT("/OUT"))</field>
+						<field Name="signal" Type="list">nil</field>
+						<field Name="save" Type="list">nil</field>
+						<field Name="uniqueName" Type="string">"swing"</field>
+					</field>
+					<field Name="outputList_3" Type="defstruct">sevOutputStruct
+						<field Name="name" Type="string">"bw"</field>
+						<field Name="expression" Type="list">bandwidth(VF("/OUT") 3 "low")</field>
+						<field Name="signal" Type="list">nil</field>
+						<field Name="save" Type="list">nil</field>
+						<field Name="uniqueName" Type="string">"bw"</field>
+					</field>
+					<field Name="outputList_4" Type="defstruct">sevOutputStruct
+						<field Name="name" Type="list">nil</field>
+						<field Name="expression" Type="list">ymax(VT("/OUT"))</field>
+						<field Name="signal" Type="list">nil</field>
+						<field Name="save" Type="list">nil</field>
+						<field Name="uniqueName" Type="string">"ymax(VT(\"/OUT\"))"</field>
+					</field>
+				</field>
+			</partition>
+		</component>
+	</Test>
+</statedb>

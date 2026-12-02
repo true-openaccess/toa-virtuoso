@@ -1,0 +1,15 @@
+simulator lang=spectre
+// @RNL(type="header") {
+//   @VERSION("0.4");
+//   @USE-PACKAGE(name="rnl-std-all", version="0.4");
+//   @USE-PACKAGE(name="demo-pkg", version="1.0", path="pkg.rnl")
+// }
+subckt inv (a y vdd vss)
+MN (y a vss vss) nmos_demo w=1u l=0.18u
+MP (y a vdd vdd) pmos_demo w=2u l=0.18u
+// @RNL {
+//   # @SET-SYMBOL(terminals=[[1, "a"], [2, "y"]]) $INVERTER;
+//   #MP @PLACE(0, 4);
+//   #MN @PLACE(0, -4)
+// }
+ends inv

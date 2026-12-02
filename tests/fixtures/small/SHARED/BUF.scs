@@ -1,0 +1,36 @@
+// RNL cell SHARED/BUF
+// @RNL(type="header") {
+//   @VERSION("0.4");
+//   @USE-PACKAGE(name="rnl-std-all", version="0.4");
+//   @USE-PACKAGE(name="rnl-std-fill") {};
+//   @USE-PACKAGE(name="eda-symbol", version="0.2", path="../eda-symbol.rnl");
+//   @USE-PACKAGE(name="eda-style", version="0.2", path="../eda-style.rnl")
+// }
+subckt BUF A Y VDD VSS
+    I0 (A n1 VDD VSS) INVX1
+    I1 (n1 Y VDD VSS) INVX1
+    C0 (Y VSS) mom_demo nr=28 lr=1.67u
+// @RNL(author="rnl-virtuoso") {
+//   %block_symbol = @DEFINE-SYMBOL(box=[-2, -2, 2, 2]) {
+//     @LINE {(-2, 2) (2, 0) (-2, -2) (-2, 2)};
+//     @LINE {(0.5, 0.2) (0.9, 0.2)};
+//     (-2, 0) @PIN(terminal="A");
+//     (2, 0) @PIN(terminal="Y");
+//     (0, 2) @PIN(terminal="VDD");
+//     (0, -2) @PIN(terminal="VSS")
+//   };
+//   # @SET-SYMBOL %block_symbol;
+//   %sym_stdlib_INVX1 = @DEFINE-SYMBOL(box=[-1, -1, 1, 1]) {
+//     @LINE {(-1, 1) (1, 0) (-1, -1) (-1, 1)};
+//     (-1, 0) @PIN(terminal=1);
+//     (1, 0) @PIN(terminal=2);
+//     (0, 1) @PIN(terminal=3);
+//     (0, -1) @PIN(terminal=4)
+//   };
+//   {#"I0" #"I1"} @SET-SYMBOL %sym_stdlib_INVX1;
+//   #"C0" @SET-SYMBOL(terminals=["p", "n"]) $CAPACITOR;
+//   #"I0" @PLACE(0, 0) => @ORIENT("R0");
+//   #"I1" @PLACE(6, 0) => @ORIENT("R0");
+//   #"C0" @PLACE(10, -3) => @ORIENT("R0")
+// }
+ends BUF

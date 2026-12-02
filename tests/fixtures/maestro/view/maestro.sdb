@@ -1,0 +1,92 @@
+<?xml version="1.0"?>
+<setupdb version="6">maestro
+	<active>Active Setup
+		<corners>
+			<corner enabled="1">_default</corner>
+			<corner enabled="1">hot
+				<vars>
+					<var>temperature
+						<value>85</value>
+					</var>
+				</vars>
+			</corner>
+			<corner enabled="1">ss
+				<vars>
+					<var>temperature
+						<value>-40,125</value>
+					</var>
+				</vars>
+				<models>
+					<model enabled="1">demo.scs
+						<modeltest>All</modeltest>
+						<modelblock>Global</modelblock>
+						<modelfile>/pdk/models/demo.scs</modelfile>
+						<modelsection>"ss"</modelsection>
+					</model>
+				</models>
+			</corner>
+			<corner enabled="1">ff
+				<disabledtests>
+					<test>DEMO:tb_inv:1</test>
+				</disabledtests>
+			</corner>
+			<corner enabled="0">off</corner>
+		</corners>
+		<currentmode>Single Run, Sweeps and Corners</currentmode>
+		<tests>
+			<test>DEMO:tb_inv:1
+				<tool>ADE</tool>
+				<tooloptions>
+					<option>cell
+						<value>tb_inv</value>
+					</option>
+					<option>lib
+						<value>DEMO</value>
+					</option>
+					<option>sim
+						<value>spectre</value>
+					</option>
+					<option>view
+						<value>schematic</value>
+					</option>
+					<option>path
+						<value>$AXL_SETUPDB_DIR</value>
+					</option>
+					<option>state
+						<value>active</value>
+					</option>
+				</tooloptions>
+				<vars>
+					<var>VDD
+						<value>0.9</value>
+					</var>
+					<var>CL
+						<value>10f</value>
+					</var>
+					<var>UNUSED
+						<value>1</value>
+					</var>
+				</vars>
+			</test>
+		</tests>
+		<vars>
+			<var enabled="1">CL
+				<value>{From/To}Linear:5f:5f:15f{From/To}</value>
+			</var>
+			<var enabled="0">VDD
+				<value>1.0</value>
+			</var>
+		</vars>
+		<specs>
+			<spec>DEMO:tb_inv:1.delay
+				<testname>DEMO:tb_inv:1</testname>
+				<resname>delay</resname>
+				<specType>lt</specType>
+				<min></min>
+				<max>20p</max>
+			</spec>
+		</specs>
+	</active>
+	<history>History
+	</history>
+</setupdb>

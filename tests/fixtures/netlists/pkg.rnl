@@ -1,0 +1,14 @@
+/* A package of the netlists: one symbol. */
+@RNL(type="header") {
+  @VERSION("0.4");
+  @PACKAGE(name="demo-pkg", version="1.0")
+}
+@RNL {
+  $BLK_SYM = @DEFINE-SYMBOL(box=[-2, -2, 2, 2]) {
+    (-2, 0) @PIN(terminal=1);
+    (2, 0) @PIN(terminal=2);
+    (0, 2) @PIN(terminal=3);
+    (0, -2) @PIN(terminal=4);
+    (-2, -2) @RECTANGLE(width=4, height=4)
+  }
+}

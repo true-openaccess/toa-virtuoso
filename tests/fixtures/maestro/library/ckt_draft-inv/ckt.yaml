@@ -1,0 +1,6 @@
+ifc: ifc_draft-inv
+subckt: INV
+form: transistor
+process: demo28
+files:
+  netlist: [INV.scs]

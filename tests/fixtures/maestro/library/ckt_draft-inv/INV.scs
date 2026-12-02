@@ -1,0 +1,5 @@
+// RNL cell DEMO/INV
+subckt INV A Y VDD VSS
+    MN (Y A VSS VSS) nmos_demo l=30n w=500n
+    MP (Y A VDD VDD) pmos_demo l=30n w=1u
+ends INV

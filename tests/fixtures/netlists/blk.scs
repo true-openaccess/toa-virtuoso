@@ -1,0 +1,13 @@
+simulator lang=spectre
+// @RNL(type="header") {
+//   @VERSION("0.4");
+//   @USE-PACKAGE(name="rnl-std-all", version="0.4");
+//   @USE-PACKAGE(name="demo-pkg", version="1.0", path="pkg.rnl")
+// }
+subckt blk (i o vdd vss)
+X0 (i o vdd vss) inv
+// @RNL {
+//   # @SET-SYMBOL $BLK_SYM;
+//   #X0 @PLACE(0, 0)
+// }
+ends blk

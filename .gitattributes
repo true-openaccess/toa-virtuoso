@@ -1,0 +1,15 @@
+* text=auto eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.hbs text eol=lf
+*.scs text eol=lf
+*.sp text eol=lf
+*.rnl text eol=lf
+*.va text eol=lf
+*.vams text eol=lf

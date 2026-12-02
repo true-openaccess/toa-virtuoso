@@ -1,0 +1,65 @@
+{
+  "backend": "go",
+  "behavior_model_references": [],
+  "definitions": [
+    {
+      "cell": "AMP",
+      "file": "AMP.scs",
+      "library": "DEMO",
+      "subcircuit": "AMP"
+    },
+    {
+      "cell": "TOP",
+      "file": "TOP.scs",
+      "library": "DEMO",
+      "subcircuit": "TOP"
+    },
+    {
+      "cell": "BUF",
+      "file": "SHARED/BUF.scs",
+      "library": "SHARED",
+      "subcircuit": "BUF"
+    }
+  ],
+  "entry": "TOP.scs",
+  "export_selection_box": true,
+  "format": "spectre",
+  "notes": [
+    "Omitted unevaluated symbol annotation pdk/nmos_demo: cdsParam(1)"
+  ],
+  "output_directory": "/home/someone/exports/top",
+  "root_kind": "subcircuit",
+  "schematic_views": [
+    "schematic"
+  ],
+  "source": {
+    "cell": "TOP",
+    "library": "DEMO",
+    "view": "schematic"
+  },
+  "statistics": {
+    "instances": 8,
+    "subcircuits": 3
+  },
+  "symbol_libraries": [
+    {
+      "file": "eda-symbol.rnl",
+      "mode": "mapping",
+      "name": "eda-symbol",
+      "version": "0.2"
+    }
+  ],
+  "symbol_views": [
+    "symbol"
+  ],
+  "top": "TOP",
+  "unmapped_cells": [
+    "pdk/mom_demo",
+    "pdk/nmos_demo",
+    "pdk/pmos_demo",
+    "stdlib/INVX1"
+  ],
+  "version": "0.10.0",
+  "warnings": [],
+  "work_directory": "/home/someone/exports/top/.rnl/work"
+}
