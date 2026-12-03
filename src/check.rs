@@ -20,10 +20,19 @@ use crate::rnl;
 use crate::spectre;
 use crate::tbn::ANALYSES;
 
+/// Severity of a finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    Warning,
+    Note,
+}
+
 /// One finding.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
     pub error: bool,
+    pub level: Level,
     /// The object directory, relative to the library.
     pub object: String,
     pub message: String,
@@ -31,7 +40,12 @@ pub struct Finding {
 
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}: {}", if self.error { "error" } else { "warning" }, self.object, self.message)
+        let tag = match self.level {
+            Level::Error => "error",
+            Level::Warning => "warning",
+            Level::Note => "note",
+        };
+        write!(f, "{tag}: {}: {}", self.object, self.message)
     }
 }
 
@@ -46,10 +60,13 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn err(&mut self, e: &Entry, m: impl Into<String>) {
-        self.out.push(Finding { error: true, object: e.rel.clone(), message: m.into() });
+        self.out.push(Finding { error: true, level: Level::Error, object: e.rel.clone(), message: m.into() });
     }
     fn warn(&mut self, e: &Entry, m: impl Into<String>) {
-        self.out.push(Finding { error: false, object: e.rel.clone(), message: m.into() });
+        self.out.push(Finding { error: false, level: Level::Warning, object: e.rel.clone(), message: m.into() });
+    }
+    fn note(&mut self, e: &Entry, m: impl Into<String>) {
+        self.out.push(Finding { error: false, level: Level::Note, object: e.rel.clone(), message: m.into() });
     }
     /// The entry of that name in the same directory as `from`, else anywhere in the library.
     fn find(&self, from: &Entry, name: &str) -> Option<&'a Entry> {
@@ -960,7 +977,12 @@ fn tbn(
     let netlists = read_netlists(cx, e, t);
     let pins = ifc_pins(cx, e, ifc).map(|(_, p)| p.iter().map(|(_, w)| w).sum::<usize>());
     let mut instances = Vec::new();
+    let mut has_rnl = false;
     for (k, (file, text)) in netlists.iter().enumerate() {
+        let rnl_lines: Vec<String> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
+        if rnl::records(&rnl_lines).map_or(true, |r| !r.is_empty()) {
+            has_rnl = true;
+        }
         allowed.insert(file.clone());
         let mut problems = Vec::new();
         for r in netlist_files(e, file, text, &mut problems) {
@@ -1046,6 +1068,15 @@ fn tbn(
                 cx.err(e, format!("{file}: {x} is not a probe of the testbench (14.4)"));
             }
         }
+    }
+    if !netlists.is_empty() && !has_rnl {
+        cx.note(
+            e,
+            format!(
+                "{}: no RNL drawing records (export the testbench cell with rnl-virtuoso and pass --drawing to maestro)",
+                netlists[0].0
+            ),
+        );
     }
     let _ = ANALYSES;
     Box::new(move |p: &str| allowed.contains(p) || entry_dir.as_ref().is_some_and(|d| p.starts_with(d.as_str())))

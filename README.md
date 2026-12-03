@@ -232,7 +232,7 @@ The circuits measured by Maestro (every DUT and its sub-hierarchy) must already 
 
 Optional inputs you can prepare on the Virtuoso host:
 
-- **Testbench schematic drawings (`--drawing CELL=DIR`):** export the testbench cell with `rnl-virtuoso` so `tb.scs` includes RNL 0.4 drawing records (the DUT symbol is bound to its `ifc` `symbol.rnl`).
+- **Testbench schematic drawings (`--drawing CELL=DIR`):** export the testbench cell with `rnl-virtuoso` so `tb.scs` includes RNL 0.4 drawing records (the DUT symbol is bound to its `ifc` `symbol.rnl`; bus-bit net names in the drawing are aligned to ADE's Spectre net names without modifying the electrical netlist; non-DUT instances whose `config` view binds them to Verilog-A keep their schematic symbols with remapped wire terminals; every instance and net name in the drawing is verified against the ADE netlist). If `--drawing` is omitted for a test, export still succeeds (exit code `0`) and produces a valid TOA 0.2 testbench without RNL drawing records, so viewers such as Gazettoa cannot render the testbench schematic; `maestro` prints a note for each testbench without a drawing (showing which cell to export and which `--drawing` option to pass), lists it under `## Testbenches without a drawing` in `--report`, and `toa-virtuoso check` emits an informational `note:` (neither an error nor a warning).
 - **Alternate schematic views (`--other-views DIR`):** if a Maestro test uses a `config` view that binds the DUT or a sub-block to another schematic view (such as `schematic_ideal`), export each such cell/view separately with `rnl-virtuoso --view <VIEW> --hierarchy=false` and place it at `<DIR>/<VIEW>/<CELL>/`.
 - **Verilog-A files (`--veriloga DIR`):** copy Verilog-A files included by the testbench (or by DUT Verilog-A sub-blocks) into `<DIR>` preserving their absolute path structure (so `/path/to/model.va` is stored at `<DIR>/path/to/model.va`). For vendor Verilog-A libraries (such as `ahdlLib`), pass `--skip-lib ahdlLib --device-dir <dir>` instead of bundling them into design objects.
 - **Model checksums (`--model-sums FILE`):** compute SHA-256 digests on the Virtuoso host using `sha256sum` with the exact model paths recorded in Maestro (`<64-hex>  <path>`), and transfer only the checksum text file — never copy foundry model files into the TOA library.
@@ -325,7 +325,7 @@ toa-virtuoso --version | --help
 | `--license EXPR` | SPDX licence expression for exported objects (required) |
 | `--config FILE` | Optional YAML configuration supplying units, tolerances, descriptions, probes, simulator metadata, expression overrides, and `skip-libs` |
 | `--defaults` | Fill missing metric units (guessed from expression, else `unknown`) and tolerance (`{rel: 1.0e-3}`), clearly marked in each metric's description |
-| `--drawing CELL=DIR` | `rnl-virtuoso` export directory for testbench cell `CELL` to carry schematic drawings in `tb.scs` (repeatable) |
+| `--drawing CELL=DIR` | `rnl-virtuoso` export directory for testbench cell `CELL` to carry schematic drawings in `tb.scs` (repeatable; when omitted, export still succeeds without RNL drawings and prints/reports how to add `--drawing`) |
 | `--model-sums FILE` | `sha256sum` output mapping Maestro model paths to SHA-256 digests |
 | `--model-match NAME=TEXT` | Substring that model file `NAME` must contain (`match` in `dependencies.file`; repeatable) |
 | `--veriloga DIR` | Directory mirroring absolute paths of Verilog-A files included by netlists (`/a/b.va` → `DIR/a/b.va`) |

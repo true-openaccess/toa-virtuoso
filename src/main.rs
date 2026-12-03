@@ -673,19 +673,26 @@ fn run_check(dir: PathBuf) -> ExitCode {
     match check::library(&dir) {
         Err(e) => fail(e),
         Ok(found) => {
-            let errors = found.iter().filter(|f| f.error).count();
+            let errors = found.iter().filter(|f| f.level == check::Level::Error).count();
+            let warnings = found.iter().filter(|f| f.level == check::Level::Warning).count();
+            let notes = found.iter().filter(|f| f.level == check::Level::Note).count();
             let mut by_object: BTreeMap<&str, usize> = BTreeMap::new();
             for f in &found {
                 println!("{f}");
                 *by_object.entry(&f.object).or_default() += 1;
             }
             let n = library::scan(&dir).len();
-            println!(
-                "{} error(s), {} warning(s) in {} of {n} draft(s) and object(s)",
-                errors,
-                found.len() - errors,
-                by_object.len()
-            );
+            if notes > 0 {
+                println!(
+                    "{errors} error(s), {warnings} warning(s), {notes} note(s) in {} of {n} draft(s) and object(s)",
+                    by_object.len()
+                );
+            } else {
+                println!(
+                    "{errors} error(s), {warnings} warning(s) in {} of {n} draft(s) and object(s)",
+                    by_object.len()
+                );
+            }
             ExitCode::from(if errors > 0 { 1 } else { 0 })
         }
     }

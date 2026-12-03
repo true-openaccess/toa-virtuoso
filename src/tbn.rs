@@ -94,6 +94,11 @@ pub struct Metric {
 #[derive(Debug, Clone)]
 pub struct TestOut {
     pub test: String,
+    /// The Virtuoso library and cell of the testbench, from Maestro.
+    pub tb_lib: String,
+    pub tb_cell: String,
+    /// Whether `tb.scs` carries an RNL schematic drawing (`--drawing`).
+    pub has_drawing: bool,
     pub draft: Draft,
     /// The circuit measured: a draft or object name of the library.
     pub dut: String,
@@ -402,6 +407,31 @@ fn renamed(stmt: &str, map: &BTreeMap<String, String>) -> String {
 /// A name with its bus bits spelled one way: ADE writes `STEP\<0\>`, rnl-virtuoso `STEP_0`.
 fn bits(w: &str) -> String {
     w.replace("\\<", "_").replace("\\>", "").replace('<', "_").replace('>', "")
+}
+
+/// Normalize bus-bit indices (`<n>` or `[n]` to `_n`) for matching drawing net/instance names to
+/// unescaped Spectre netlist names.
+fn bus_key(w: &str) -> String {
+    bits(w).replace('[', "_").replace(']', "")
+}
+
+/// Remove Spectre backslash escapes (`DOUT_F\<13\>` -> `DOUT_F<13>`), matching how RNL reads
+/// Spectre netlist identifiers.
+fn spectre_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            } else {
+                out.push(c);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// What matching the ADE netlist against the library needs.
@@ -1277,57 +1307,32 @@ pub fn export(sh: &Shared, input: &TestInput) -> Result<TestOut, String> {
         ));
     }
 
+    // Draft name computed here so notes (such as missing --drawing) can name it directly.
+    let mut short = short_name(sh.cell, &test.name);
+    if let Some(v) = sh.view_tag {
+        short = tagged(&short, sh.cell, v);
+    }
+    let tag = names::tags(std::slice::from_ref(&short)).remove(0);
+    let draft_name = format!("tbn_draft-{tag}");
+
     // The drawing, from rnl-virtuoso.
     let mut header: Vec<String> = Vec::new();
     let mut drawing: Vec<String> = Vec::new();
     let mut packages: Vec<(String, Vec<u8>)> = Vec::new();
-    if let Some(dir) = input.drawing {
-        let report: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(dir.join("export-report.json")).map_err(|e| format!("{}: {e}", dir.display()))?,
-        )
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let entry = report["entry"].as_str().ok_or("the export has no entry")?;
-        let etext = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
-        let mut elines: Vec<String> = etext.split('\n').map(String::from).collect();
-        let recs = rnl::records(&elines)?;
-        let Some(h) = recs.first().filter(|r| r.head.contains("type=\"header\"")) else {
-            return Err(format!("{entry}: no header record"));
-        };
-        let h = h.clone();
-        rnl::edit_header(
-            &mut elines,
-            &h,
-            &|p| p.rsplit('/').next().unwrap_or(p).to_string(),
-            &[format!("@USE-PACKAGE(name={}, version=\"0.1\")", names::rnl_quote(&names::package_name(&module)))],
-        )?;
-        let recs = rnl::records(&elines)?;
-        let h = &recs[0];
-        header = elines[h.start..=h.end].to_vec();
-        let inst_names: BTreeSet<String> =
-            ade.top.iter().filter_map(|t| instance(&t.text)).map(|(n, _, _)| n).collect();
-        for r in &recs[1..] {
-            let text = elines[r.start..=r.end].join("\n");
-            let mut ok = true;
-            for part in text.split("#\"").skip(1) {
-                let n = part.split('"').next().unwrap_or("");
-                if !inst_names.contains(n) {
-                    ok = false;
-                    notes.push(format!("the drawing names {n}, which the ADE netlist has not: drawing left out"));
-                }
-            }
-            if !ok {
-                drawing.clear();
-                break;
-            }
-            drawing.extend(elines[r.start..=r.end].iter().cloned());
-        }
-        for p in PACKAGES {
-            if header.iter().any(|l| l.contains(&format!("path=\"{p}\""))) {
-                let b = std::fs::read(dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
-                packages.push((p.to_string(), b));
-            }
-        }
-    }
+    let has_drawing = if let Some(dir) = input.drawing {
+        let merged = merge_drawing(dir, &module, &body, &dut_insts, &ade.subs, &dropped, &va_files, &mut notes)?;
+        header = merged.header;
+        drawing = merged.drawing;
+        packages = merged.packages;
+        true
+    } else {
+        let tb_cell_ref = if test.lib.is_empty() { test.cell.clone() } else { format!("{}/{}", test.lib, test.cell) };
+        notes.push(format!(
+            "testbench {draft_name} has no schematic drawing: export {tb_cell_ref} with rnl-virtuoso and pass --drawing {}=<dir>",
+            test.cell
+        ));
+        false
+    };
 
     let mut used_probes: Vec<String> = Vec::new();
     let mut left: BTreeSet<String> = BTreeSet::new();
@@ -1730,16 +1735,14 @@ pub fn export(sh: &Shared, input: &TestInput) -> Result<TestOut, String> {
         files.push((p, b));
     }
     files.extend(va_out);
-    let mut short = short_name(sh.cell, &test.name);
-    if let Some(v) = sh.view_tag {
-        short = tagged(&short, sh.cell, v);
-    }
-    let tag = names::tags(std::slice::from_ref(&short)).remove(0);
     Ok(TestOut {
         test: test.name.clone(),
+        tb_lib: test.lib.clone(),
+        tb_cell: test.cell.clone(),
+        has_drawing,
         draft: Draft {
             prefix: "tbn",
-            name: format!("tbn_draft-{tag}"),
+            name: draft_name,
             label: format!("{module}/{short}.g1"),
             group: module.clone(),
             files,
@@ -1761,12 +1764,413 @@ pub fn export(sh: &Shared, input: &TestInput) -> Result<TestOut, String> {
     })
 }
 
+struct MergedDrawing {
+    header: Vec<String>,
+    drawing: Vec<String>,
+    packages: Vec<(String, Vec<u8>)>,
+}
+
+fn safe_export_rel(p: &str) -> bool {
+    !p.is_empty()
+        && !p.starts_with('/')
+        && !p.contains('\\')
+        && !p.contains(':')
+        && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+/// Match schematic ports `sch_ports` to ADE/Verilog-A ports `ade_ports` by normalized bus-bit name.
+/// Returns `(ade_to_sch, sch_to_ade_1based)` when every port matches 1-to-1 and agrees with
+/// `exp_nodes` vs `ade_nodes` (when `exp_nodes` is available).
+fn match_port_order(
+    sch_ports: &[String],
+    ade_ports: &[String],
+    exp_nodes: Option<&[String]>,
+    ade_nodes: &[String],
+) -> Option<(Vec<usize>, Vec<usize>)> {
+    let n = sch_ports.len();
+    if n == 0 || ade_ports.len() != n || ade_nodes.len() != n {
+        return None;
+    }
+    let sch_keys: Vec<String> = sch_ports.iter().map(|p| bus_key(p)).collect();
+    let ade_keys: Vec<String> = ade_ports.iter().map(|p| bus_key(p)).collect();
+    let mut ade_to_sch = Vec::with_capacity(n);
+    let mut used = vec![false; n];
+    for ak in &ade_keys {
+        let mut found = None;
+        for (i, sk) in sch_keys.iter().enumerate() {
+            if sk == ak {
+                if found.is_some() || used[i] {
+                    return None;
+                }
+                found = Some(i);
+            }
+        }
+        let i = found?;
+        used[i] = true;
+        ade_to_sch.push(i);
+    }
+    let mut sch_to_ade = vec![0usize; n];
+    for (j, &i) in ade_to_sch.iter().enumerate() {
+        sch_to_ade[i] = j + 1;
+    }
+    if let Some(exp) = exp_nodes {
+        if exp.len() != n {
+            return None;
+        }
+        for i in 0..n {
+            let j = sch_to_ade[i] - 1;
+            if bus_key(&ade_nodes[j]) != bus_key(&spectre_unescape(&exp[i])) {
+                return None;
+            }
+        }
+    }
+    Some((ade_to_sch, sch_to_ade))
+}
+
+/// Merge an `rnl-virtuoso` export of the testbench cell into `tb.scs`:
+/// - rewrites header package paths and adds the DUT interface symbol package;
+/// - attaches schematic block symbols (and remaps numeric wire terminals) for non-DUT instances
+///   whose schematic definitions are in the export (such as instances bound by config to Verilog-A);
+/// - maps bus-bit net names (`DOUT_F_13` -> `DOUT_F<13>`) to match the ADE netlist;
+/// - verifies that every instance and every net named in the drawing exists in the ADE netlist.
+#[allow(clippy::too_many_arguments)]
+fn merge_drawing(
+    dir: &Path,
+    module: &str,
+    body: &[String],
+    dut_insts: &[String],
+    ade_subs: &[Sub],
+    dropped: &BTreeSet<String>,
+    va_files: &[(String, String, Vec<String>)],
+    notes: &mut Vec<String>,
+) -> Result<MergedDrawing, String> {
+    let report: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(dir.join("export-report.json")).map_err(|e| format!("{}: {e}", dir.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let entry = report["entry"].as_str().ok_or("the export has no entry")?;
+    if !safe_export_rel(entry) {
+        return Err(format!("{}: the entry '{entry}' is not a relative path inside the export", dir.display()));
+    }
+    let etext = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
+    let mut elines: Vec<String> = etext.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
+    let recs = rnl::records(&elines)?;
+    let Some(h) = recs.first().filter(|r| r.head.contains("type=\"header\"")) else {
+        return Err(format!("{entry}: no header record"));
+    };
+    let h = h.clone();
+    rnl::edit_header(
+        &mut elines,
+        &h,
+        &|p| p.rsplit('/').next().unwrap_or(p).to_string(),
+        &[format!("@USE-PACKAGE(name={}, version=\"0.1\")", names::rnl_quote(&names::package_name(module)))],
+    )?;
+    let recs = rnl::records(&elines)?;
+    if recs.len() <= 1 {
+        return Err(format!("{entry}: no drawing records"));
+    }
+    let header = elines[recs[0].start..=recs[0].end].to_vec();
+    let mut packages: Vec<(String, Vec<u8>)> = Vec::new();
+    for p in PACKAGES {
+        if header.iter().any(|l| l.contains(&format!("path=\"{p}\""))) {
+            let b = std::fs::read(dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
+            packages.push((p.to_string(), b));
+        }
+    }
+    let pkg_texts: Vec<String> = packages.iter().map(|(_, b)| String::from_utf8_lossy(b).into_owned()).collect();
+
+    // Top-level instances and nets actually written in tb.scs (after any DUT port reordering).
+    let body_ade = read_ade(&body.join("\n"))?;
+    let mut ade_insts: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
+    let mut ade_nets: BTreeSet<String> = BTreeSet::from(["0".to_string()]);
+    for t in &body_ade.top {
+        let Some((name, nodes, master)) = instance(&t.text) else { continue };
+        if ANALYSES.contains(&master.as_str()) || master == "options" || master == "info" {
+            continue;
+        }
+        let uname = spectre_unescape(&name);
+        let unodes: Vec<String> = nodes.iter().map(|n| spectre_unescape(n)).collect();
+        for n in &unodes {
+            ade_nets.insert(n.clone());
+        }
+        ade_insts.insert(uname, (unodes, master));
+    }
+    let mut ade_nets_by_bits: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for n in &ade_nets {
+        ade_nets_by_bits.entry(bus_key(n)).or_default().push(n.clone());
+    }
+    let mut ade_insts_by_bits: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for k in ade_insts.keys() {
+        ade_insts_by_bits.entry(bus_key(k)).or_default().push(k.clone());
+    }
+
+    // Top-level instances in the rnl-virtuoso drawing netlist (schematic port order).
+    let mut exp_insts: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
+    if let Ok(exp_ade) = read_ade(&etext) {
+        for t in &exp_ade.top {
+            let Some((name, nodes, master)) = instance(&t.text) else { continue };
+            if ANALYSES.contains(&master.as_str()) || master == "options" || master == "info" {
+                continue;
+            }
+            exp_insts.insert(spectre_unescape(&name), (nodes, master));
+        }
+    }
+
+    let mut already_styled: BTreeSet<String> = BTreeSet::new();
+    let mut used_locals: BTreeSet<String> = BTreeSet::new();
+    for r in &recs[1..] {
+        already_styled.extend(rnl::styled_instances(&elines, r)?);
+        used_locals.extend(rnl::local_names(&elines, r));
+    }
+
+    // Subcircuit definitions in the rnl-virtuoso drawing export (cell, subcircuit, file).
+    let mut defs: Vec<(String, String, String)> = Vec::new();
+    for d in report["definitions"].as_array().into_iter().flatten() {
+        let (Some(cell), Some(sub), Some(file)) = (d["cell"].as_str(), d["subcircuit"].as_str(), d["file"].as_str())
+        else {
+            continue;
+        };
+        if safe_export_rel(file) {
+            defs.push((cell.to_string(), sub.to_string(), file.to_string()));
+        }
+    }
+
+    // Attach schematic symbols and wire-terminal remappings for non-DUT instances whose subcircuits
+    // were replaced (e.g. config-bound to Verilog-A) or kept without RNL records in tb.scs.
+    let dut_set: BTreeSet<String> = dut_insts.iter().map(|d| spectre_unescape(d)).collect();
+    let already_styled_keys: BTreeSet<String> = already_styled.iter().map(|s| bus_key(s)).collect();
+    let mut prepend: Vec<String> = Vec::new();
+    let mut inst_remap: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut sym_cache: BTreeMap<String, (String, rnl::OwnSymbol, Vec<String>)> = BTreeMap::new();
+    let mut next_sym = 0usize;
+
+    for (ade_inst, (ade_nodes, ade_master)) in &ade_insts {
+        if dut_set.contains(ade_inst)
+            || already_styled.contains(ade_inst)
+            || already_styled_keys.contains(&bus_key(ade_inst))
+        {
+            continue;
+        }
+        let exp_entry = exp_insts
+            .get(ade_inst)
+            .or_else(|| exp_insts.iter().find(|(k, _)| bus_key(k) == bus_key(ade_inst)).map(|(_, v)| v));
+        let exp_master = exp_entry.map(|(_, m)| m.as_str()).unwrap_or(ade_master.as_str());
+        let Some((_, subcircuit, file)) =
+            defs.iter().find(|(c, s, _)| s == exp_master || c == exp_master || s == ade_master || c == ade_master)
+        else {
+            continue;
+        };
+
+        // Read the schematic definition's subcircuit ports and own symbol.
+        let cached = if let Some(c) = sym_cache.get(file) {
+            Some(c.clone())
+        } else {
+            let dtext = std::fs::read_to_string(dir.join(file)).map_err(|e| format!("{file}: {e}"))?;
+            let dtext = dtext.replace("\r\n", "\n");
+            let dnet = spectre::parse(&dtext).map_err(|e| format!("{file}: {e}"))?;
+            let Some(dsub) = dnet.subckts.iter().find(|s| s.name == *subcircuit) else {
+                continue;
+            };
+            let mut dlines: Vec<String> = dtext.split('\n').map(String::from).collect();
+            let Some(own) = rnl::take_own_symbol(&mut dlines, dsub.start, dsub.end, &pkg_texts)
+                .map_err(|e| format!("{file}: {e}"))?
+            else {
+                continue;
+            };
+            Some((String::new(), own, dsub.ports.clone()))
+        };
+        let Some((cached_ref, own, sch_ports)) = cached else { continue };
+
+        // Determine the instance's actual port order in tb.scs (Verilog-A module or local subckt).
+        let ade_ports: Option<Vec<String>> = va_files
+            .iter()
+            .find(|(_, _, ms)| ms.contains(ade_master))
+            .and_then(|(_, text, _)| va_port_bits(text, ade_master))
+            .or_else(|| {
+                ade_subs.iter().find(|s| !dropped.contains(&s.name) && s.name == *ade_master).map(|s| s.ports.clone())
+            })
+            .or_else(|| {
+                let (exp_nodes, _) = exp_entry?;
+                if exp_nodes.len() == sch_ports.len()
+                    && ade_nodes.len() == sch_ports.len()
+                    && exp_nodes.iter().zip(ade_nodes).all(|(a, b)| bus_key(&spectre_unescape(a)) == bus_key(b))
+                {
+                    Some(sch_ports.clone())
+                } else {
+                    None
+                }
+            });
+        let Some(ade_ports) = ade_ports else {
+            notes.push(format!(
+                "the drawing cannot bind the schematic symbol of {ade_inst} ({ade_master}): its port order in tb.scs could not be read"
+            ));
+            continue;
+        };
+        let exp_nodes_slice = exp_entry.map(|(n, _)| n.as_slice());
+        let Some((ade_to_sch, sch_to_ade)) = match_port_order(&sch_ports, &ade_ports, exp_nodes_slice, ade_nodes)
+        else {
+            notes.push(format!(
+                "the drawing cannot bind the schematic symbol of {ade_inst} ({ade_master}): its ports in tb.scs do not match {file}"
+            ));
+            continue;
+        };
+
+        // Build `@SET-SYMBOL` arguments matching the instance's node order in tb.scs before
+        // emitting the symbol definition, so a skipped instance never leaves an unused symbol.
+        let is_identity = sch_to_ade.iter().enumerate().all(|(i, &p)| p == i + 1);
+        let set_args = if let Some(own_terms) = rnl::parse_terminals_arg(&own.args) {
+            if own_terms.len() == sch_ports.len() {
+                let mapped: Vec<String> = ade_to_sch.iter().map(|&i| names::rnl_quote(&own_terms[i])).collect();
+                format!("(terminals=[{}])", mapped.join(", "))
+            } else {
+                own.args.clone()
+            }
+        } else if !own.args.is_empty() {
+            own.args.clone()
+        } else {
+            let named = matches!(own.drawn, rnl::Drawn::Standard(_))
+                || !own.definition().map(rnl::pin_terminals).unwrap_or_default().is_empty();
+            if named {
+                let mapped: Vec<String> = ade_to_sch.iter().map(|&i| names::rnl_quote(&sch_ports[i])).collect();
+                format!("(terminals=[{}])", mapped.join(", "))
+            } else if is_identity {
+                String::new()
+            } else {
+                notes.push(format!(
+                    "the drawing cannot bind the schematic symbol of {ade_inst} ({ade_master}): numbered pins with reordered ports"
+                ));
+                continue;
+            }
+        };
+
+        // Ensure the symbol definition is emitted once.
+        let sym_ref = if !cached_ref.is_empty() {
+            cached_ref
+        } else {
+            let sref = match &own.drawn {
+                rnl::Drawn::Defined(def_str) => {
+                    let sym_name = loop {
+                        let candidate = format!("%tb_symbol_{next_sym}");
+                        next_sym += 1;
+                        if used_locals.insert(candidate.clone()) {
+                            break candidate;
+                        }
+                    };
+                    let name_end = def_str.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(def_str.len());
+                    prepend.push(format!("{sym_name}{}", &def_str[name_end..]));
+                    sym_name
+                }
+                rnl::Drawn::Standard(std_name) => std_name.clone(),
+            };
+            sym_cache.insert(file.clone(), (sref.clone(), own.clone(), sch_ports.clone()));
+            sref
+        };
+        prepend.push(format!("#{} @SET-SYMBOL{set_args} {sym_ref}", names::rnl_quote(ade_inst)));
+        if !is_identity {
+            inst_remap.insert(ade_inst.clone(), sch_to_ade);
+        }
+    }
+
+    let mut missing_insts: BTreeSet<String> = BTreeSet::new();
+    let mut missing_nets: BTreeSet<String> = BTreeSet::new();
+    let mut drawing: Vec<String> = Vec::new();
+    for (idx, r) in recs[1..].iter().enumerate() {
+        let extra = if idx == 0 { prepend.as_slice() } else { &[] };
+        let rewritten = rnl::rewrite_drawing(
+            &elines,
+            r,
+            &mut |inst| {
+                if ade_insts.contains_key(inst) {
+                    Some(inst.to_string())
+                } else {
+                    match ade_insts_by_bits.get(&bus_key(inst)).map(Vec::as_slice) {
+                        Some([one]) => Some(one.clone()),
+                        _ => {
+                            missing_insts.insert(inst.to_string());
+                            None
+                        }
+                    }
+                }
+            },
+            &|inst, k| inst_remap.get(inst).and_then(|m| m.get(k.checked_sub(1)?).copied()),
+            &mut |net| {
+                if ade_nets.contains(net) {
+                    Some(net.to_string())
+                } else {
+                    match ade_nets_by_bits.get(&bus_key(net)).map(Vec::as_slice) {
+                        Some([one]) => Some(one.clone()),
+                        _ => {
+                            missing_nets.insert(net.to_string());
+                            None
+                        }
+                    }
+                }
+            },
+            extra,
+        )?;
+        drawing.extend(rewritten);
+    }
+
+    let mut mismatches = Vec::new();
+    if !missing_insts.is_empty() {
+        mismatches.push(format!(
+            "instance(s) not in the ADE netlist: {}",
+            missing_insts.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !missing_nets.is_empty() {
+        mismatches.push(format!(
+            "net(s) not in the ADE netlist: {}",
+            missing_nets.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !mismatches.is_empty() {
+        return Err(format!("the drawing does not match the ADE netlist: {}", mismatches.join("; ")));
+    }
+    Ok(MergedDrawing { header, drawing, packages })
+}
+
+/// Strip Verilog-A `//` and `/* ... */` comments so comment text is not parsed as declarations.
+fn strip_va_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+            out.push(' ');
+        } else {
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// The ports of the Verilog-A module `name` bit by bit, as instances connect them: `DOUT_3`…
 /// `DOUT_0` for `output [3:0] DOUT`. `None` when the file cannot be read so far.
 fn va_port_bits(text: &str, name: &str) -> Option<Vec<String>> {
-    let flat = text.replace('\n', " ");
-    let at = flat.find(&format!("module {name}"))?;
-    let rest = &flat[at + 7 + name.len()..];
+    let clean = strip_va_comments(text);
+    let flat = clean.replace(['\r', '\n'], " ");
+    let pat = format!("module {name}");
+    let rest = flat.match_indices(&pat).find_map(|(at, _)| {
+        let before_ok = at == 0 || !flat[..at].chars().last().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !before_ok {
+            return None;
+        }
+        let after = &flat[at + pat.len()..];
+        let after_ok = after.chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        after_ok.then_some(after)
+    })?;
     let open = rest.find('(')?;
     if !rest[..open].trim().is_empty() {
         return None;

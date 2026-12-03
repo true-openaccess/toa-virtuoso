@@ -232,7 +232,7 @@ toa check --types .
 
 按需准备的可选输入：
 
-- **测试台原理图画图（`--drawing CELL=DIR`）：** 用 `rnl-virtuoso` 导出测试台 cell，使 `tb.scs` 带有 RNL 0.4 画图记录（被测块符号绑定到其 `ifc` 的 `symbol.rnl`）。
+- **测试台原理图画图（`--drawing CELL=DIR`）：** 用 `rnl-virtuoso` 导出测试台 cell，使 `tb.scs` 带有 RNL 0.4 画图记录（被测块符号绑定到其 `ifc` 的 `symbol.rnl`；图中的总线位网名按 ADE 的 Spectre 网名对齐而不改动电路网表；被 `config` 绑到 Verilog-A 的非 DUT 实例保留原理图符号并重映射连线端子序号；图中的每个实例名和网名都会与 ADE 网表核对，对不上则报错）。若未给某个测试传 `--drawing`，导出仍正常成功（退出码 `0`），生成的 `tbn` 符合 TOA 0.2 规范但网表里不含 RNL 画图记录，Gazettoa 等查看器无法画出测试台原理图；此时 `maestro` 会在输出里逐个提示缺少画图的测试用例、应导出的单元以及需要补充的 `--drawing` 参数，在 `--report` 报告中单列“无画图测试用例”表，且 `toa-virtuoso check` 会给出一条提示（`note:`，既不是错误也不是警告）。
 - **其他原理图视图（`--other-views DIR`）：** 若测试通过 `config` 视图把被测块或子块绑到其他原理图视图（例如 `schematic_ideal`），需用 `rnl-virtuoso --view <视图> --hierarchy=false` 分别导出，按 `<DIR>/<视图>/<CELL>/` 放置。
 - **Verilog-A 文件（`--veriloga DIR`）：** 将测试台或被测块子模块包含的 `.va` 文件按服务器绝对路径结构拷入 `<DIR>`（例如 `/path/to/model.va` 放于 `<DIR>/path/to/model.va`）。对于厂商 Verilog-A 库（如 `ahdlLib`），请使用 `--skip-lib ahdlLib --device-dir <目录>`，不要将其打进设计对象。
 - **模型文件校验值（`--model-sums FILE`）：** 在 Virtuoso 主机上按 Maestro 记录的模型路径跑 `sha256sum`，只把校验文本文件拷回本机，切勿将代工厂模型文件拷入 TOA 库。
@@ -325,7 +325,7 @@ toa-virtuoso --version | --help
 | `--license EXPR` | 导出对象的 SPDX 许可证表达式（必填） |
 | `--config FILE` | 可选 YAML 配置，补充单位、容差、说明、探针名、仿真器版本/选项、表达式覆盖和 `skip-libs` |
 | `--defaults` | 为未配置的指标补全猜测单位（猜不出写 `unknown`）和默认容差 `{rel: 1.0e-3}`，并在指标说明中注明为默认值 |
-| `--drawing CELL=DIR` | 测试台 cell 的 `rnl-virtuoso` 导出目录，为 `tb.scs` 保留原理图画图记录（可重复） |
+| `--drawing CELL=DIR` | 测试台 cell 的 `rnl-virtuoso` 导出目录，为 `tb.scs` 保留原理图画图记录（可重复；省略时导出仍成功但不含 RNL 画图，并在输出和 `--report` 中提示如何补传） |
 | `--model-sums FILE` | `sha256sum` 格式的模型校验值文件（路径需与 Maestro 记录的一致） |
 | `--model-match NAME=TEXT` | 模型文件 `NAME` 必须包含的子串（`dependencies.file` 的 `match`；可重复） |
 | `--veriloga DIR` | 网表包含的 Verilog-A 文件镜像目录（`/a/b.va` 对应 `DIR/a/b.va`） |

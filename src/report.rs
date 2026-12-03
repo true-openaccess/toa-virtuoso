@@ -90,15 +90,36 @@ pub fn markdown(v: &View) -> String {
     if v.outs.is_empty() {
         s.push_str("None.\n\n");
     } else {
-        s.push_str("| Test | Testbench | Block measured | Metrics | Outputs left out |\n|---|---|---|---|---|\n");
+        s.push_str(
+            "| Test | Testbench | Block measured | Metrics | Outputs left out | Drawing |\n|---|---|---|---|---|---|\n",
+        );
         for o in v.outs {
             s.push_str(&format!(
-                "| {} | `{}` | `{}` | {} | {} |\n",
+                "| {} | `{}` | `{}` | {} | {} | {} |\n",
                 code(&o.test),
                 o.draft.name,
                 o.dut,
                 o.metrics.len(),
-                o.skipped.len()
+                o.skipped.len(),
+                if o.has_drawing { "yes" } else { "no" }
+            ));
+        }
+        s.push('\n');
+    }
+
+    let no_drawing: Vec<&TestOut> = v.outs.iter().filter(|o| !o.has_drawing).collect();
+    if !no_drawing.is_empty() {
+        s.push_str("## Testbenches without a drawing\n\n");
+        s.push_str("These testbenches were exported without `--drawing`, so `tb.scs` has no RNL schematic drawing (optional in TOA 0.2, but viewers such as Gazettoa cannot draw the testbench schematic). Export each testbench cell with `rnl-virtuoso` and re-run `maestro` with the `--drawing` option below:\n\n");
+        s.push_str("| Test | Testbench | Cell to export | Option |\n|---|---|---|---|\n");
+        for o in &no_drawing {
+            let cell_ref = if o.tb_lib.is_empty() { o.tb_cell.clone() } else { format!("{}/{}", o.tb_lib, o.tb_cell) };
+            s.push_str(&format!(
+                "| {} | `{}` | `{}` | `--drawing {}=<dir>` |\n",
+                code(&o.test),
+                o.draft.name,
+                cell_ref,
+                o.tb_cell
             ));
         }
         s.push('\n');

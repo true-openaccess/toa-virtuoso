@@ -871,6 +871,382 @@ pub fn symbol_package(
     )
 }
 
+/// Parse an RNL quoted string starting at `b[start] == b'"'`, returning `(unescaped, next_byte)`.
+fn parse_rnl_string(s: &str, start: usize) -> Option<(String, usize)> {
+    let b = s.as_bytes();
+    if b.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = start + 1;
+    while i < b.len() {
+        if b[i] == b'"' {
+            if b.get(i + 1) == Some(&b'"') {
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            return Some((out, i + 1));
+        }
+        let ch = s[i..].chars().next()?;
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    None
+}
+
+/// Parse `(terminals=["a", "b", ...])` from `@SET-SYMBOL` arguments, when it is a flat list of
+/// terminal names.
+pub fn parse_terminals_arg(args: &str) -> Option<Vec<String>> {
+    let k = args.find("terminals=")?;
+    let rest = args[k + 10..].trim_start();
+    let inner = rest.strip_prefix('[')?;
+    if inner.trim_start().starts_with('[') {
+        return None;
+    }
+    let end = inner.find(']')?;
+    let list = &inner[..end];
+    let mut out = Vec::new();
+    let mut i = 0;
+    let b = list.as_bytes();
+    while i < b.len() {
+        if b[i] == b'"' {
+            let (val, next) = parse_rnl_string(list, i)?;
+            out.push(val);
+            i = next;
+        } else {
+            i += 1;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Instances that a drawing record already assigns a symbol to via `@SET-SYMBOL`.
+pub fn styled_instances(lines: &[String], rec: &Record) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
+    let body = body_lines(lines, rec);
+    for s in split(&body)? {
+        let text = span_text(&body, &s);
+        let Some(at) = text.find("@SET-SYMBOL") else { continue };
+        let before = &text[..at];
+        let b = before.as_bytes();
+        let mut i = 0;
+        let mut comment = false;
+        while i < b.len() {
+            if comment {
+                if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                    comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                comment = true;
+                i += 2;
+            } else if b[i] == b'"' {
+                match parse_rnl_string(before, i) {
+                    Some((_, next)) => i = next,
+                    None => break,
+                }
+            } else if b[i] == b'#' {
+                if b.get(i + 1) == Some(&b'"') {
+                    if let Some((name, next)) = parse_rnl_string(before, i + 1) {
+                        out.insert(name);
+                        i = next;
+                        continue;
+                    }
+                } else if b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                    let start = i + 1;
+                    let mut end = start;
+                    while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                        end += 1;
+                    }
+                    out.insert(before[start..end].to_string());
+                    i = end;
+                    continue;
+                }
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// All `%name` local identifiers mentioned in a record (outside strings and comments).
+pub fn local_names(lines: &[String], rec: &Record) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let text = body_lines(lines, rec).join("\n");
+    let b = text.as_bytes();
+    let mut i = 0;
+    let mut comment = false;
+    while i < b.len() {
+        if comment {
+            if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            comment = true;
+            i += 2;
+        } else if b[i] == b'"' {
+            match parse_rnl_string(&text, i) {
+                Some((_, next)) => i = next,
+                None => break,
+            }
+        } else if b[i] == b'%' && b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+            let start = i;
+            let mut end = i + 1;
+            while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                end += 1;
+            }
+            out.insert(text[start..end].to_string());
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Rewrite instance references, numeric terminal references, and net references in the body of an
+/// RNL drawing record (leaving strings and comments untouched), and optionally prepend statements
+/// (without trailing `;`, formatted with the record's carrier and indentation) right after the
+/// opening line.
+pub fn rewrite_drawing(
+    lines: &[String],
+    rec: &Record,
+    map_inst: &mut dyn FnMut(&str) -> Option<String>,
+    map_term: &dyn Fn(&str, usize) -> Option<usize>,
+    map_net: &mut dyn FnMut(&str) -> Option<String>,
+    prepend: &[String],
+) -> Result<Vec<String>, String> {
+    let rewrite_body = |body: &str,
+                        map_inst: &mut dyn FnMut(&str) -> Option<String>,
+                        map_net: &mut dyn FnMut(&str) -> Option<String>|
+     -> String {
+        let mut out = String::with_capacity(body.len());
+        let b = body.as_bytes();
+        let mut i = 0;
+        let mut comment = false;
+        while i < b.len() {
+            if comment {
+                if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                    out.push_str("*/");
+                    comment = false;
+                    i += 2;
+                } else {
+                    let ch = body[i..].chars().next().unwrap();
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+                continue;
+            }
+            if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                out.push_str("/*");
+                comment = true;
+                i += 2;
+                continue;
+            }
+            if b[i] == b'"' {
+                if let Some((_, next)) = parse_rnl_string(body, i) {
+                    out.push_str(&body[i..next]);
+                    i = next;
+                    continue;
+                }
+            }
+            if b[i] == b'#' {
+                let parsed = if b.get(i + 1) == Some(&b'"') {
+                    parse_rnl_string(body, i + 1)
+                } else if b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                    let start = i + 1;
+                    let mut end = start;
+                    while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                        end += 1;
+                    }
+                    Some((body[start..end].to_string(), end))
+                } else {
+                    None
+                };
+                if let Some((inst, next)) = parsed {
+                    let resolved = match map_inst(&inst) {
+                        Some(r) => {
+                            if r != inst {
+                                out.push('#');
+                                out.push_str(&rnl_quote(&r));
+                            } else {
+                                out.push_str(&body[i..next]);
+                            }
+                            r
+                        }
+                        None => {
+                            out.push_str(&body[i..next]);
+                            inst
+                        }
+                    };
+                    i = next;
+                    // Optional `:N` numeric terminal reference (not `::pin` or `:name`).
+                    if b.get(i) == Some(&b':') && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                        let dstart = i + 1;
+                        let mut dend = dstart;
+                        while dend < b.len() && b[dend].is_ascii_digit() {
+                            dend += 1;
+                        }
+                        let followed_by_ident = b.get(dend).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_');
+                        if !followed_by_ident {
+                            if let Ok(k) = body[dstart..dend].parse::<usize>() {
+                                if let Some(new_k) = map_term(&resolved, k) {
+                                    out.push(':');
+                                    out.push_str(&new_k.to_string());
+                                    i = dend;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            if b[i] == b'&' {
+                if b.get(i + 1) == Some(&b'"') {
+                    if let Some((net, next)) = parse_rnl_string(body, i + 1) {
+                        match map_net(&net) {
+                            Some(mapped) if mapped != net => {
+                                out.push('&');
+                                out.push_str(&rnl_quote(&mapped));
+                            }
+                            _ => out.push_str(&body[i..next]),
+                        }
+                        i = next;
+                        continue;
+                    }
+                } else if b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                    let start = i + 1;
+                    let mut end = start;
+                    while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                        end += 1;
+                    }
+                    let ident = &body[start..end];
+                    // Check for bus range `&NAME<a:b>`.
+                    if b.get(end) == Some(&b'<') {
+                        if let Some(gt) = body[end + 1..].find('>') {
+                            let inside = &body[end + 1..end + 1 + gt];
+                            if let Some((a_s, b_s)) = inside.split_once(':') {
+                                if let (Ok(a), Ok(b_end)) = (a_s.parse::<i64>(), b_s.parse::<i64>()) {
+                                    let bits_range: Vec<i64> =
+                                        if a >= b_end { (b_end..=a).rev().collect() } else { (a..=b_end).collect() };
+                                    let mut all_same = true;
+                                    let mut mapped_bits = Vec::with_capacity(bits_range.len());
+                                    for bit in bits_range {
+                                        let bit_name = format!("{ident}<{bit}>");
+                                        match map_net(&bit_name) {
+                                            Some(m) => {
+                                                if m != bit_name {
+                                                    all_same = false;
+                                                }
+                                                mapped_bits.push(m);
+                                            }
+                                            None => mapped_bits.push(bit_name),
+                                        }
+                                    }
+                                    let slice_end = end + 1 + gt + 1;
+                                    if all_same {
+                                        out.push_str(&body[i..slice_end]);
+                                    } else {
+                                        out.push('{');
+                                        for (idx, m) in mapped_bits.iter().enumerate() {
+                                            if idx > 0 {
+                                                out.push(' ');
+                                            }
+                                            out.push('&');
+                                            out.push_str(&rnl_quote(m));
+                                        }
+                                        out.push('}');
+                                    }
+                                    i = slice_end;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    match map_net(ident) {
+                        Some(mapped) if mapped != ident => {
+                            out.push('&');
+                            out.push_str(&rnl_quote(&mapped));
+                        }
+                        _ => out.push_str(&body[i..end]),
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            let ch = body[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    };
+
+    let c = rec.carrier;
+    if rec.start == rec.end {
+        // One-line record: rewrite inside `{ ... }`.
+        let line = &lines[rec.start];
+        let Some(open) = line.find('{') else {
+            return Ok(vec![line.clone()]);
+        };
+        let Some(close) = line.rfind('}') else {
+            return Ok(vec![line.clone()]);
+        };
+        let rewritten = rewrite_body(&line[open + 1..close], map_inst, map_net);
+        if prepend.is_empty() {
+            return Ok(vec![format!("{}{rewritten}{}", &line[..open + 1], &line[close..])]);
+        }
+        let mut out = vec![line[..open + 1].to_string()];
+        for stmt in prepend {
+            for sl in stmt.split('\n') {
+                out.push(format!("{c}   {sl}"));
+            }
+            if let Some(last) = out.last_mut() {
+                last.push(';');
+            }
+        }
+        let trimmed = rewritten.trim();
+        if !trimmed.is_empty() {
+            out.push(format!("{c}   {trimmed}"));
+        }
+        out.push(format!("{c} {}", &line[close..]));
+        return Ok(out);
+    }
+
+    let body_vec = body_lines(lines, rec);
+    let indent: String = body_vec
+        .iter()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.chars().take_while(|ch| *ch == ' ').collect())
+        .unwrap_or_else(|| "   ".to_string());
+    let joined = body_vec.join("\n");
+    let rewritten = rewrite_body(&joined, map_inst, map_net);
+    let mut out = Vec::new();
+    out.push(lines[rec.start].clone());
+    let has_existing = !rewritten.trim().is_empty();
+    for (idx, stmt) in prepend.iter().enumerate() {
+        let needs_semi = has_existing || idx + 1 < prepend.len();
+        let stmt_lines: Vec<&str> = stmt.split('\n').collect();
+        for (li, sl) in stmt_lines.iter().enumerate() {
+            let suffix = if li + 1 == stmt_lines.len() && needs_semi { ";" } else { "" };
+            out.push(format!("{c}{indent}{sl}{suffix}"));
+        }
+    }
+    for l in rewritten.split('\n') {
+        out.push(format!("{c}{l}"));
+    }
+    out.push(lines[rec.end].clone());
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1031,5 +1407,59 @@ ends A
         let text = l.join("\n");
         assert!(text.contains("path=\"eda-style.rnl\");\n//   @USE-PACKAGE(name=\"b-sym\", version=\"0.1\");\n//   @DEVICE(model=\"nmos*\", terminals=[\"d\", \"g\", \"s\", \"b\"], type=\"nmos\")\n// }\nsubckt"), "{text}");
         assert!(!text.contains("../"));
+    }
+
+    #[test]
+    fn rewrites_drawing_nets_terminals_and_prepends_symbols() {
+        let src = "// @RNL(author=\"rnl-virtuoso\") {\n\
+//   #\"R0\" @SET-SYMBOL(terminals=[\"p\", \"n\"]) $RESISTOR;\n\
+//   #\"I33\" @PLACE(10, 20) => @ORIENT(\"R0\");\n\
+//   %w0 = {&\"DOUT_F_1\" &\"DOUT_F_0\"} @WIRE(mode=\"straight\") {#\"I33\":1 #\"R0\":1};\n\
+//   %w0 @TEXT(\"DOUT\\_F<1:0> &\"\"FAKE\"\" #\"\"X\"\"\", size=1);\n\
+//   /* &\"COMMENT_NET\" #\"COMMENT_INST\":1 */\n\
+//   %w1 = &\"MISSING\" @WIRE(mode=\"straight\") {#\"I33\":2 #\"R0\":2}\n\
+// }\n";
+        let ls = lines(src);
+        let recs = records(&ls).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(styled_instances(&ls, &recs[0]).unwrap(), BTreeSet::from(["R0".to_string()]));
+        assert_eq!(local_names(&ls, &recs[0]), BTreeSet::from(["%w0".to_string(), "%w1".to_string()]));
+
+        let mut missing_nets = Vec::new();
+        let mut seen_insts = Vec::new();
+        let out = rewrite_drawing(
+            &ls,
+            &recs[0],
+            &mut |inst| {
+                seen_insts.push(inst.to_string());
+                Some(inst.to_string())
+            },
+            &|inst, k| (inst == "I33").then_some(if k == 1 { 6 } else { 11 }),
+            &mut |net| match net {
+                "DOUT_F_1" => Some("DOUT_F<1>".to_string()),
+                "DOUT_F_0" => Some("DOUT_F<0>".to_string()),
+                other => {
+                    missing_nets.push(other.to_string());
+                    None
+                }
+            },
+            &["%tb_symbol_0 = @DEFINE-SYMBOL {\n  (0, 0) @PIN(terminal=\"A\")\n}".to_string()],
+        )
+        .unwrap();
+        let text = out.join("\n");
+        assert!(
+            text.contains("//   %tb_symbol_0 = @DEFINE-SYMBOL {\n//     (0, 0) @PIN(terminal=\"A\")\n//   };"),
+            "{text}"
+        );
+        assert!(
+            text.contains("{&\"DOUT_F<1>\" &\"DOUT_F<0>\"} @WIRE(mode=\"straight\") {#\"I33\":6 #\"R0\":1};"),
+            "{text}"
+        );
+        assert!(text.contains("{#\"I33\":11 #\"R0\":2}"), "{text}");
+        assert!(text.contains("@TEXT(\"DOUT\\_F<1:0> &\"\"FAKE\"\" #\"\"X\"\"\", size=1)"), "{text}");
+        assert!(text.contains("/* &\"COMMENT_NET\" #\"COMMENT_INST\":1 */"), "{text}");
+        assert_eq!(missing_nets, vec!["MISSING"]);
+        assert!(!seen_insts.contains(&"COMMENT_INST".to_string()));
+        assert_eq!(parse_terminals_arg("(terminals=[\"a\", \"b\"])"), Some(vec!["a".to_string(), "b".to_string()]));
     }
 }

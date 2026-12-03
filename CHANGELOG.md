@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.1
+
+Improvements to testbench schematic drawings (`maestro --drawing`) and missing-drawing reminders:
+
+- **`maestro` missing-drawing reminders:** When an enabled test is exported without `--drawing`, `maestro` now prints a per-testbench note naming the testbench draft, the Virtuoso cell to export with `rnl-virtuoso`, and the `--drawing CELL=<dir>` option to pass, and lists those testbenches in a `## Testbenches without a drawing` section (plus a `Drawing` column) in `--report`. Exit code is unchanged (`0`).
+- **`check` missing-drawing note:** `toa-virtuoso check` now emits a `note:` (neither an error nor a warning, exit code `0`) when a testbench (`tbn`) netlist has no RNL drawing records.
+- **Bus-bit net matching and full net verification in `--drawing`:** When merging a testbench drawing, `tb.scs` electrical netlist statements are kept untouched while bus-bit net names in RNL drawing records (such as `DOUT_F_13`) are rewritten to match the Spectre netlist's unescaped bus-bit names (such as `DOUT_F<13>` for `DOUT_F\<13\>`). Every net name and instance name referenced in the drawing is checked against the ADE netlist; every unmatched name is reported as an error.
+- **Config-bound Verilog-A instance symbols in `--drawing`:** For non-DUT testbench instances whose Virtuoso schematic was exported alongside the testbench cell but whose `config` view binds them to Verilog-A (or another subcircuit with a different port order), `maestro --drawing` now extracts their schematic `%block_symbol`, attaches `@SET-SYMBOL(terminals=[...])` in the ADE/Verilog-A port order, and remaps numeric wire terminal references (`#"I33":k`) so `rnl check` and viewers draw the schematic symbol with matched wire connections.
+
 ## v0.1.0
 
 First public release of `toa-virtuoso`, exporting Cadence Virtuoso schematics and Maestro verification views into [TOA 0.2](https://true-openaccess.github.io/toa/en/spec/0.2/) drafts.

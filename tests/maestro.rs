@@ -658,3 +658,308 @@ fn the_readable_names_of_testbenches_and_plans_are_those_toa_seal_writes() {
     // of content that has nothing to do with readable names: let it pass
     assert_eq!(common::sealed_labels_agree(&toa, &lib, true), 2);
 }
+
+/// Write a minimal `rnl-virtuoso` export of the testbench `tb_inv` into `dir`.
+fn write_tb_drawing(dir: &Path, entry_text: &str, extra_defs: &[(&str, &str, &str)]) {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    for f in ["eda-symbol.rnl", "eda-style.rnl"] {
+        std::fs::copy(fixture().join("../small").join(f), dir.join(f)).unwrap();
+    }
+    std::fs::write(dir.join("tb_inv.scs"), entry_text).unwrap();
+    let mut defs = Vec::new();
+    for (cell, file, text) in extra_defs {
+        std::fs::write(dir.join(file), text).unwrap();
+        defs.push(format!(r#"{{"library": "DEMO", "cell": "{cell}", "subcircuit": "{cell}", "file": "{file}"}}"#));
+    }
+    let report = format!(
+        r#"{{"version": "0.11.0", "format": "spectre", "source": {{"library": "DEMO", "cell": "tb_inv", "view": "schematic"}},
+ "entry": "tb_inv.scs", "definitions": [{}]}}"#,
+        defs.join(", ")
+    );
+    std::fs::write(dir.join("export-report.json"), report).unwrap();
+}
+
+const TB_INV_DRAWING: &str = "// RNL cell DEMO/tb_inv
+// @RNL(type=\"header\") {
+//   @VERSION(\"0.4\");
+//   @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\");
+//   @USE-PACKAGE(name=\"eda-symbol\", version=\"0.2\", path=\"eda-symbol.rnl\");
+//   @USE-PACKAGE(name=\"eda-style\", version=\"0.2\", path=\"eda-style.rnl\")
+// }
+V0 (IN 0) vsource type=dc
+V1 (VDD 0) vsource dc=0.9 type=dc
+C0 (OUT 0) capacitor c=5f
+I0 (IN OUT VDD 0) INV
+// @RNL(author=\"rnl-virtuoso\") {
+//   #\"V0\" @PLACE(0, 0) => @ORIENT(\"R0\");
+//   #\"V1\" @PLACE(0, 10) => @ORIENT(\"R0\");
+//   #\"C0\" @PLACE(20, 0) => @ORIENT(\"R0\");
+//   #\"I0\" @PLACE(10, 0) => @ORIENT(\"R0\");
+//   %w0 = &\"IN\" @WIRE(mode=\"straight\") {#\"V0\":1 #\"I0\":1};
+//   %w1 = &\"OUT\" @WIRE(mode=\"straight\") {#\"I0\":2 #\"C0\":1};
+//   %w2 = &\"VDD\" @WIRE(mode=\"straight\") {#\"V1\":1 #\"I0\":3};
+//   %w3 = &\"0\" @WIRE(mode=\"straight\") {#\"V0\":2 #\"I0\":4 #\"C0\":2 #\"V1\":2}
+// }
+";
+
+#[test]
+fn missing_drawing_hints_and_check_note() {
+    let lib = library_with_inv("maestro-drawing-hint-none");
+    let (_, r_none) = export(&lib, Some(CONFIG), false).unwrap();
+    assert!(!r_none.has_drawing);
+    assert!(
+        r_none.notes.iter().any(|n| n.contains("has no schematic drawing")
+            && n.contains("DEMO/tb_inv")
+            && n.contains("--drawing tb_inv=<dir>")),
+        "{:?}",
+        r_none.notes
+    );
+    let md_none = toa_virtuoso::report::markdown(&toa_virtuoso::report::View {
+        source: "DEMO/tb_inv",
+        outs: std::slice::from_ref(&r_none),
+        failed: &[],
+        disabled: &[],
+        plan: Some("tpl_draft-tb-inv"),
+    });
+    assert!(md_none.contains("## Testbenches without a drawing"), "{md_none}");
+    assert!(md_none.contains("`DEMO/tb_inv`") && md_none.contains("`--drawing tb_inv=<dir>`"), "{md_none}");
+    assert!(md_none.contains("| no |"), "{md_none}");
+
+    library::write(&lib, std::slice::from_ref(&r_none.draft)).unwrap();
+    let found_none = check::library(&lib).unwrap();
+    assert!(found_none.iter().all(|f| !f.error), "{found_none:#?}");
+    let notes_none: Vec<&check::Finding> = found_none.iter().filter(|f| f.level == check::Level::Note).collect();
+    assert_eq!(notes_none.len(), 1, "{found_none:#?}");
+    assert!(
+        notes_none[0].to_string().starts_with("note: tbn_draft-tb-inv-1: tb.scs: no RNL drawing records"),
+        "{}",
+        notes_none[0]
+    );
+
+    // CLI maestro without --drawing exits 0 and prints the missing-drawing hint;
+    // CLI check exits 0 and prints the note.
+    let lib_cli = library_with_inv("maestro-drawing-hint-cli");
+    let cfg_path = lib_cli.parent().unwrap().join("maestro-drawing-hint-cfg.yaml");
+    let rep_path = lib_cli.parent().unwrap().join("maestro-drawing-hint-rep.md");
+    std::fs::write(&cfg_path, CONFIG).unwrap();
+    let bin = env!("CARGO_BIN_EXE_toa-virtuoso");
+    let out = std::process::Command::new(bin)
+        .args([
+            "maestro",
+            fixture().join("view").to_str().unwrap(),
+            "--netlists",
+            fixture().join("netlists").to_str().unwrap(),
+            "--into",
+            lib_cli.to_str().unwrap(),
+            "--license",
+            "MIT",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--source",
+            "DEMO/tb_inv",
+            "--report",
+            rep_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("has no schematic drawing") && stdout.contains("--drawing tb_inv=<dir>"), "{stdout}");
+    let rep = read(&rep_path);
+    assert!(rep.contains("## Testbenches without a drawing"), "{rep}");
+
+    let chk = std::process::Command::new(bin).args(["check", lib_cli.to_str().unwrap()]).output().unwrap();
+    assert!(chk.status.success(), "stderr: {}", String::from_utf8_lossy(&chk.stderr));
+    let chk_out = String::from_utf8_lossy(&chk.stdout);
+    assert!(chk_out.contains("note: tbn_draft-tb-inv-view-1: tb.scs: no RNL drawing records"), "{chk_out}");
+    assert!(chk_out.contains("0 error(s),") && chk_out.contains("1 note(s)"), "{chk_out}");
+
+    // With --drawing: no missing-drawing hint, no report section, no check note.
+    let lib_with = library_with_inv("maestro-drawing-hint-with");
+    let draw_dir = lib_with.parent().unwrap().join("maestro-drawing-export");
+    write_tb_drawing(&draw_dir, TB_INV_DRAWING, &[]);
+    let setup = maestro::read(&fixture().join("view")).unwrap();
+    let entries = library::scan(&lib_with);
+    let cfg = toa_core::manifest::parse(CONFIG.as_bytes()).unwrap();
+    let sh = tbn::Shared {
+        setup: &setup,
+        entries: &entries,
+        cfg: Some(&cfg),
+        license: "MIT",
+        author: None,
+        defaults: false,
+        cell: "tb_inv",
+        source: "DEMO/tb_inv",
+        veriloga: None,
+        other_views: None,
+        skip_libs: &std::collections::BTreeSet::new(),
+        view_tag: None,
+    };
+    let text = read(&fixture().join("netlists/DEMO_tb_inv_1/input.scs"));
+    let r_with =
+        tbn::export(&sh, &tbn::TestInput { test: &setup.tests[0], netlist: &text, drawing: Some(&draw_dir) }).unwrap();
+    assert!(r_with.has_drawing);
+    assert!(!r_with.notes.iter().any(|n| n.contains("has no schematic drawing")), "{:?}", r_with.notes);
+    let md_with = toa_virtuoso::report::markdown(&toa_virtuoso::report::View {
+        source: "DEMO/tb_inv",
+        outs: std::slice::from_ref(&r_with),
+        failed: &[],
+        disabled: &[],
+        plan: Some("tpl_draft-tb-inv"),
+    });
+    assert!(!md_with.contains("## Testbenches without a drawing"), "{md_with}");
+    assert!(md_with.contains("| yes |"), "{md_with}");
+    let tb_scs = file(&r_with.draft, "tb.scs");
+    assert!(tb_scs.contains("@USE-PACKAGE(name=\"inv-sym\", version=\"0.1\")"), "{tb_scs}");
+    assert!(file(&r_with.draft, "toa.yaml").contains("license: MIT AND CC0-1.0\n"));
+
+    library::write(&lib_with, std::slice::from_ref(&r_with.draft)).unwrap();
+    let found_with = check::library(&lib_with).unwrap();
+    assert!(found_with.iter().all(|f| !f.error), "{found_with:#?}");
+    assert!(found_with.iter().all(|f| f.level != check::Level::Note), "{found_with:#?}");
+}
+
+#[test]
+fn drawing_renames_bus_bit_nets_and_rejects_unmatched_nets() {
+    let lib = library_with_inv("maestro-drawing-bus");
+    let setup = maestro::read(&fixture().join("view")).unwrap();
+    let entries = library::scan(&lib);
+    let cfg = toa_core::manifest::parse(CONFIG.as_bytes()).unwrap();
+    let sh = tbn::Shared {
+        setup: &setup,
+        entries: &entries,
+        cfg: Some(&cfg),
+        license: "MIT",
+        author: None,
+        defaults: false,
+        cell: "tb_inv",
+        source: "DEMO/tb_inv",
+        veriloga: None,
+        other_views: None,
+        skip_libs: &std::collections::BTreeSet::new(),
+        view_tag: None,
+    };
+    let ade_text = read(&fixture().join("netlists/DEMO_tb_inv_1/input.scs")).replace(
+        "C0 (OUT 0) capacitor c=CL",
+        "C0 (OUT 0) capacitor c=CL\nR0 (DOUT_F\\<1\\> 0) resistor r=1k\nR1 (DOUT_F\\<0\\> 0) resistor r=1k",
+    );
+
+    // Drawing writes DOUT_F_1 / DOUT_F_0 where ADE wrote DOUT_F\<1\> / DOUT_F\<0\>.
+    let draw_dir = lib.parent().unwrap().join("maestro-drawing-bus-export");
+    let bus_drawing = TB_INV_DRAWING
+        .replace(
+            "I0 (IN OUT VDD 0) INV\n",
+            "I0 (IN OUT VDD 0) INV\nR0 (DOUT_F_1 0) resistor r=1k\nR1 (DOUT_F_0 0) resistor r=1k\n",
+        )
+        .replace(
+            "//   %w3 = &\"0\" @WIRE(mode=\"straight\") {#\"V0\":2 #\"I0\":4 #\"C0\":2 #\"V1\":2}\n",
+            "//   #\"R0\" @PLACE(30, 0) => @ORIENT(\"R0\");\n//   #\"R1\" @PLACE(40, 0) => @ORIENT(\"R0\");\n//   %w3 = &\"0\" @WIRE(mode=\"straight\") {#\"V0\":2 #\"I0\":4 #\"C0\":2 #\"V1\":2 #\"R0\":2 #\"R1\":2};\n//   %w4 = {&\"DOUT_F_1\" &\"DOUT_F_0\"} @WIRE(mode=\"straight\") {#\"R0\":1 #\"R1\":1}\n",
+        );
+    write_tb_drawing(&draw_dir, &bus_drawing, &[]);
+    let r = tbn::export(&sh, &tbn::TestInput { test: &setup.tests[0], netlist: &ade_text, drawing: Some(&draw_dir) })
+        .unwrap();
+    let tb_scs = file(&r.draft, "tb.scs");
+    // The electrical netlist stays untouched.
+    assert!(tb_scs.contains("R0 (DOUT_F\\<1\\> 0) resistor r=1k\n"), "{tb_scs}");
+    assert!(tb_scs.contains("R1 (DOUT_F\\<0\\> 0) resistor r=1k\n"), "{tb_scs}");
+    // The drawing rewrites bus-bit net names to match RNL's unescaped Spectre net names.
+    assert!(tb_scs.contains("{&\"DOUT_F<1>\" &\"DOUT_F<0>\"} @WIRE"), "{tb_scs}");
+    assert!(!tb_scs.contains("&\"DOUT_F_1\"") && !tb_scs.contains("&\"DOUT_F_0\""), "{tb_scs}");
+
+    // Unmatched nets in the drawing are all reported as an error.
+    let bad_dir = lib.parent().unwrap().join("maestro-drawing-bad-nets");
+    let bad_drawing = bus_drawing.replace("&\"DOUT_F_1\"", "&\"MISSING_A\"").replace("&\"DOUT_F_0\"", "&\"MISSING_B\"");
+    write_tb_drawing(&bad_dir, &bad_drawing, &[]);
+    let err = tbn::export(&sh, &tbn::TestInput { test: &setup.tests[0], netlist: &ade_text, drawing: Some(&bad_dir) })
+        .unwrap_err();
+    assert!(err.contains("net(s) not in the ADE netlist"), "{err}");
+    assert!(err.contains("MISSING_A") && err.contains("MISSING_B"), "{err}");
+}
+
+#[test]
+fn drawing_binds_config_veriloga_symbols_and_remaps_terminals() {
+    let lib = library_with_inv("maestro-drawing-va-sym");
+    let va_root = lib.parent().unwrap().join("maestro-drawing-va-files");
+    let _ = std::fs::remove_dir_all(&va_root);
+    let vf = va_root.join("lib/OSC/veriloga/veriloga.va");
+    std::fs::create_dir_all(vf.parent().unwrap()).unwrap();
+    // Verilog-A port order is (VDD, VSS, EN, CLK), different from the schematic (CLK, EN, VDD, VSS).
+    std::fs::write(
+        &vf,
+        "`include \"disciplines.vams\"\nmodule OSC(VDD, VSS, EN, CLK);\ninout VDD, VSS, EN, CLK;\nelectrical VDD, VSS, EN, CLK;\nendmodule\n",
+    )
+    .unwrap();
+
+    let osc_scs = "// RNL cell DEMO/OSC
+// @RNL(type=\"header\") {
+//   @VERSION(\"0.4\");
+//   @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\")
+// }
+subckt OSC CLK EN VDD VSS
+    R0 (CLK VSS) resistor r=1k
+// @RNL(author=\"rnl-virtuoso\") {
+//   %block_symbol = @DEFINE-SYMBOL(box=[-2, -2, 2, 2]) {
+//     @LINE {(-2, -2) (2, -2) (2, 2) (-2, 2) (-2, -2)};
+//     (2, 1) @PIN(terminal=\"CLK\");
+//     (-2, 1) @PIN(terminal=\"EN\");
+//     (0, 2) @PIN(terminal=\"VDD\");
+//     (0, -2) @PIN(terminal=\"VSS\")
+//   };
+//   # @SET-SYMBOL %block_symbol
+// }
+ends OSC
+";
+    let tb_drawing = TB_INV_DRAWING
+        .replace("I0 (IN OUT VDD 0) INV\n", "I0 (IN OUT VDD 0) INV\nI_OSC (IN OUT VDD 0) OSC\n")
+        .replace(
+            "//   %w3 = &\"0\" @WIRE(mode=\"straight\") {#\"V0\":2 #\"I0\":4 #\"C0\":2 #\"V1\":2}\n",
+            "//   #\"I_OSC\" @PLACE(30, 0) => @ORIENT(\"R0\");\n//   %w3 = &\"0\" @WIRE(mode=\"straight\") {#\"V0\":2 #\"I0\":4 #\"C0\":2 #\"V1\":2 #\"I_OSC\":4};\n//   %w4 = &\"IN\" @WIRE(mode=\"straight\") {#\"I_OSC\":1};\n//   %w5 = &\"OUT\" @WIRE(mode=\"straight\") {#\"I_OSC\":2};\n//   %w6 = &\"VDD\" @WIRE(mode=\"straight\") {#\"I_OSC\":3}\n",
+        );
+    let draw_dir = lib.parent().unwrap().join("maestro-drawing-va-export");
+    write_tb_drawing(&draw_dir, &tb_drawing, &[("OSC", "OSC.scs", osc_scs)]);
+
+    // In ADE, I_OSC is bound to Verilog-A OSC with port order (VDD, VSS, EN, CLK) -> (VDD 0 OUT IN).
+    let ade_text = read(&fixture().join("netlists/DEMO_tb_inv_1/input.scs"))
+        .replace("I0 (IN OUT VDD 0) INV", "I0 (IN OUT VDD 0) INV\nI_OSC (VDD 0 OUT IN) OSC")
+        + "ahdl_include \"/lib/OSC/veriloga/veriloga.va\"\n";
+
+    let setup = maestro::read(&fixture().join("view")).unwrap();
+    let entries = library::scan(&lib);
+    let cfg = toa_core::manifest::parse(CONFIG.as_bytes()).unwrap();
+    let sh = tbn::Shared {
+        setup: &setup,
+        entries: &entries,
+        cfg: Some(&cfg),
+        license: "MIT",
+        author: None,
+        defaults: false,
+        cell: "tb_inv",
+        source: "DEMO/tb_inv",
+        veriloga: Some(&va_root),
+        other_views: None,
+        skip_libs: &std::collections::BTreeSet::new(),
+        view_tag: None,
+    };
+    let r = tbn::export(&sh, &tbn::TestInput { test: &setup.tests[0], netlist: &ade_text, drawing: Some(&draw_dir) })
+        .unwrap();
+    let tb_scs = file(&r.draft, "tb.scs");
+    assert!(tb_scs.contains("%tb_symbol_0 = @DEFINE-SYMBOL(box=[-2, -2, 2, 2])"), "{tb_scs}");
+    assert!(
+        tb_scs.contains("#\"I_OSC\" @SET-SYMBOL(terminals=[\"VDD\", \"VSS\", \"EN\", \"CLK\"]) %tb_symbol_0;"),
+        "{tb_scs}"
+    );
+    // Schematic terminals 1:CLK->4, 2:EN->3, 3:VDD->1, 4:VSS->2.
+    assert!(
+        tb_scs
+            .contains("%w3 = &\"0\" @WIRE(mode=\"straight\") {#\"V0\":2 #\"I0\":4 #\"C0\":2 #\"V1\":2 #\"I_OSC\":2};"),
+        "{tb_scs}"
+    );
+    assert!(tb_scs.contains("%w4 = &\"IN\" @WIRE(mode=\"straight\") {#\"I_OSC\":4};"), "{tb_scs}");
+    assert!(tb_scs.contains("%w5 = &\"OUT\" @WIRE(mode=\"straight\") {#\"I_OSC\":3};"), "{tb_scs}");
+    assert!(tb_scs.contains("%w6 = &\"VDD\" @WIRE(mode=\"straight\") {#\"I_OSC\":1}"), "{tb_scs}");
+
+    library::write(&lib, std::slice::from_ref(&r.draft)).unwrap();
+    let found = check::library(&lib).unwrap();
+    assert!(found.iter().all(|f| !f.error && f.level != check::Level::Note), "{found:#?}");
+}
